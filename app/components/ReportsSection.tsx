@@ -20,6 +20,31 @@ interface Teacher {
   name: string
 }
 
+const parseDateValue = (dateValue: string) => {
+  if (!dateValue) return new Date(NaN)
+
+  const normalized = String(dateValue).trim()
+  const dateOnlyMatch = normalized.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T\s].*)?$/)
+  if (dateOnlyMatch) {
+    const [, year, month, day] = dateOnlyMatch
+    return new Date(Number(year), Number(month) - 1, Number(day))
+  }
+
+  const parsed = new Date(normalized)
+  return parsed
+}
+
+const getYearMonthKey = (dateValue: string) => {
+  if (!dateValue) return ''
+
+  const parsed = parseDateValue(dateValue)
+  if (Number.isNaN(parsed.getTime())) return ''
+
+  const year = parsed.getFullYear()
+  const month = parsed.getMonth() + 1
+  return `${year}-${String(month).padStart(2, '0')}`
+}
+
 export default function ReportsSection() {
   const [copies, setCopies] = useState<Copy[]>([])
   const [teachers, setTeachers] = useState<Teacher[]>([])
@@ -29,10 +54,43 @@ export default function ReportsSection() {
   const [loading, setLoading] = useState(false)
   const [selectedMonth, setSelectedMonth] = useState('') // Filtro de mes para reporte diario
 
+  const refreshData = async () => {
+    setLoading(true)
+    try {
+      await Promise.all([fetchTeachers(), fetchCopies()])
+    } finally {
+      setLoading(false)
+    }
+  }
+
   useEffect(() => {
-    fetchTeachers()
-    fetchCopies()
+    refreshData()
+
+    const handleFocus = () => {
+      refreshData()
+    }
+
+    const handleVisibilityChange = () => {
+      if (!document.hidden) {
+        refreshData()
+      }
+    }
+
+    window.addEventListener('focus', handleFocus)
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+
+    return () => {
+      window.removeEventListener('focus', handleFocus)
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
+    }
   }, [])
+
+  useEffect(() => {
+    if (reportType !== 'daily') {
+      setSelectedMonth('')
+      return
+    }
+  }, [reportType])
 
   const fetchTeachers = async () => {
     const { data, error } = await supabase.from('teachers').select('*').order('name')
@@ -41,15 +99,36 @@ export default function ReportsSection() {
   }
 
   const fetchCopies = async () => {
-    const { data, error } = await supabase
-      .from('copies')
-      .select(`
-        *,
-        teachers (name),
-        copy_types (name, price)
-      `)
-    if (error) console.error(error)
-    else setCopies(data || [])
+    const pageSize = 1000
+    let from = 0
+    const allRows: Copy[] = []
+
+    while (true) {
+      const { data, error } = await supabase
+        .from('copies')
+        .select(`
+          *,
+          teachers (name),
+          copy_types (name, price)
+        `)
+        .order('date', { ascending: true })
+        .range(from, from + pageSize - 1)
+
+      if (error) {
+        console.error('Reports fetch error', error)
+        return
+      }
+
+      const rows = (data || []) as Copy[]
+      if (rows.length === 0) break
+
+      allRows.push(...rows)
+
+      if (rows.length < pageSize) break
+      from += pageSize
+    }
+
+    setCopies(allRows)
   }
 
   const markAsPaid = async (copyIds: string[], scope: 'individual' | 'weekly' | 'monthly') => {
@@ -105,9 +184,7 @@ export default function ReportsSection() {
   const groupBy = (data: Copy[], key: (item: Copy) => string) => {
     const grouped: { [key: string]: Copy[] } = {}
     data.forEach(item => {
-      let k = key(item)
-      
-            
+      const k = key(item)
       if (!grouped[k]) grouped[k] = []
       grouped[k].push(item)
     })
@@ -117,7 +194,7 @@ export default function ReportsSection() {
   const getWeekRange = (items: Copy[]) => {
     if (items.length === 0) return ''
     
-    const dates = items.map(item => new Date(item.date + 'T00:00:00')).sort((a, b) => a.getTime() - b.getTime())
+    const dates = items.map(item => parseDateValue(item.date)).sort((a, b) => a.getTime() - b.getTime())
     const firstDate = dates[0]
     const lastDate = dates[dates.length - 1]
     
@@ -128,27 +205,30 @@ export default function ReportsSection() {
   }
 
   const getKey = (copy: Copy) => {
-    const d = new Date(copy.date)
-    if (reportType === 'daily') return copy.date
-    if (reportType === 'weekly') {
-      const year = d.getFullYear()
-      // Usar un cálculo de semana más robusto basado en ISO 8601
-      const firstDayOfYear = new Date(year, 0, 1)
-      const daysSinceFirstDay = Math.floor((d.getTime() - firstDayOfYear.getTime()) / (24 * 60 * 60 * 1000))
-      const week = Math.ceil((daysSinceFirstDay + firstDayOfYear.getDay() + 1) / 7)
-      return `${year}-W${week}`
+    const d = parseDateValue(copy.date)
+
+    if (!Number.isNaN(d.getTime())) {
+      if (reportType === 'daily') return copy.date
+      if (reportType === 'weekly') {
+        const year = d.getFullYear()
+        const firstDayOfYear = new Date(year, 0, 1)
+        const daysSinceFirstDay = Math.floor((d.getTime() - firstDayOfYear.getTime()) / (24 * 60 * 60 * 1000))
+        const week = Math.ceil((daysSinceFirstDay + firstDayOfYear.getDay() + 1) / 7)
+        return `${year}-W${week}`
+      }
+      if (reportType === 'monthly') {
+        const year = d.getFullYear()
+        const month = d.getMonth() + 1
+        return `${year}-M${String(month).padStart(2, '0')}`
+      }
     }
-    if (reportType === 'monthly') {
-      const year = d.getFullYear()
-      const month = d.getMonth() + 1
-      return `${year}-M${month}`
-    }
+
     return copy.date
   }
 
   const formatPeriod = (key: string, items?: Copy[]) => {
     if (reportType === 'daily') {
-      return new Date(key + 'T00:00:00').toLocaleDateString('es-PE')
+      return parseDateValue(key).toLocaleDateString('es-PE')
     }
     if (reportType === 'weekly') {
       const [year, week] = key.split('-W')
@@ -168,27 +248,21 @@ export default function ReportsSection() {
   }
 
   const formatDate = (date: string) => {
-    return new Date(date + 'T00:00:00').toLocaleDateString('es-PE')
+    return parseDateValue(date).toLocaleDateString('es-PE')
   }
 
+  const baseCopies = copies
   const filteredCopies = selectedTeacherId 
-    ? copies.filter(copy => copy.teacher_id === selectedTeacherId)
-    : copies
+    ? baseCopies.filter(copy => copy.teacher_id === selectedTeacherId)
+    : baseCopies
 
-// Aplicar filtro por mes solo para reporte diario
-const dailyFilteredCopies = reportType === 'daily' && selectedMonth
-  ? filteredCopies.filter(copy => {
-      const copyDate = new Date(copy.date + 'T00:00:00')
-      const copyMonth = copyDate.toISOString().slice(0, 7) // YYYY-MM
-      return copyMonth === selectedMonth
-    })
-  : filteredCopies
+  const dailyFilteredCopies = reportType === 'daily' && selectedMonth
+    ? filteredCopies.filter(copy => getYearMonthKey(copy.date) === selectedMonth)
+    : filteredCopies
 
-const displayCopies = editMode 
-    ? dailyFilteredCopies 
+  const displayCopies = editMode
+    ? dailyFilteredCopies
     : dailyFilteredCopies.filter(copy => !copy.paid)
-
-  
   const grouped = groupBy(displayCopies, getKey)
 
   return (
@@ -231,13 +305,14 @@ const displayCopies = editMode
               <option value="">Todos los meses</option>
               {(() => {
                 const months = new Set<string>()
-                copies.forEach(copy => {
-                  const month = copy.date.slice(0, 7) // YYYY-MM
-                  months.add(month)
+                const allRows = copies || []
+                allRows.forEach(copy => {
+                  const month = getYearMonthKey(copy.date)
+                  if (month) months.add(month)
                 })
-                return Array.from(months).sort().map(month => {
+                return Array.from(months).sort((a, b) => a.localeCompare(b)).map(month => {
                   const [year, monthNum] = month.split('-')
-                  const date = new Date(parseInt(year), parseInt(monthNum) - 1)
+                  const date = new Date(Number(year), Number(monthNum) - 1, 1)
                   const monthName = date.toLocaleDateString('es-PE', { month: 'long', year: 'numeric' })
                   return (
                     <option key={month} value={month}>
@@ -249,7 +324,14 @@ const displayCopies = editMode
             </select>
           </div>
         )}
-        <div>
+        <div className="flex gap-2">
+          <button
+            onClick={() => refreshData()}
+            className="px-4 py-2 rounded font-semibold transition bg-blue-600 hover:bg-blue-700 text-white"
+            disabled={loading}
+          >
+            {loading ? 'Actualizando...' : 'Actualizar datos'}
+          </button>
           <button
             onClick={() => setEditMode(!editMode)}
             className={`px-4 py-2 rounded font-semibold transition ${
