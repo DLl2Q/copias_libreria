@@ -20,11 +20,25 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Compute login password hash
+        id: login_hash
+        env:
+          LOGIN_PASSWORD: ${{ secrets.LOGIN_PASSWORD }}
+        run: |
+          if [ -n "$LOGIN_PASSWORD" ]; then
+            HASH=$(printf '%s' "$LOGIN_PASSWORD" | sha256sum | cut -d' ' -f1)
+          else
+            HASH=""
+            echo "Aviso: no se configuró el secreto LOGIN_PASSWORD; el sitio quedará sin protección por contraseña." >&2
+          fi
+          echo "hash=$HASH" >> "$GITHUB_OUTPUT"
+
       - name: Build
         run: npm run build
         env:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
           NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+          NEXT_PUBLIC_LOGIN_PASSWORD_HASH: ${{ steps.login_hash.outputs.hash }}
 
       - name: Deploy to GitHub Pages
         uses: peaceiris/actions-gh-pages@v3
