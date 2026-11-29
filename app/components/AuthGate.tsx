@@ -28,7 +28,7 @@ export default function AuthGate({ children }: { children: ReactNode }) {
     event.preventDefault()
     setError('')
     setChecking(true)
-    const hash = await sha256Hex(password)
+    const hash = await sha256Hex(password.trim())
     setChecking(false)
 
     if (hash === getLoginPasswordHash()) {

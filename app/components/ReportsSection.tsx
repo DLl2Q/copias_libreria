@@ -3,6 +3,277 @@
 import { useState, useEffect } from 'react'
 import { supabase } from '../../lib/supabase'
 
+const EXPORT_PAGE_WIDTH = 1080
+const EXPORT_PAGE_HEIGHT = 1920 // relacion de aspecto 9:16
+const EXPORT_SCALE = 2
+
+const HEADER_PADDING_X = 56
+const HEADER_PADDING_Y = 48
+const HEADER_TITLE_FONT = 'bold 64px sans-serif'
+const HEADER_DESC_FONT = '38px sans-serif'
+const HEADER_TITLE_LINE_HEIGHT = 76
+const HEADER_DESC_LINE_HEIGHT = 50
+
+const downloadCanvas = (canvas: HTMLCanvasElement, filename: string) => {
+  return new Promise<void>((resolve) => {
+    canvas.toBlob((blob) => {
+      if (!blob) {
+        resolve()
+        return
+      }
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = filename
+      document.body.appendChild(link)
+      link.click()
+      document.body.removeChild(link)
+      URL.revokeObjectURL(url)
+      resolve()
+    }, 'image/png')
+  })
+}
+
+const wrapCanvasText = (
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  font: string,
+  maxWidth: number
+): string[] => {
+  ctx.font = font
+  const words = text.split(' ')
+  const lines: string[] = []
+  let current = ''
+  words.forEach((word) => {
+    const test = current ? `${current} ${word}` : word
+    if (ctx.measureText(test).width > maxWidth && current) {
+      lines.push(current)
+      current = word
+    } else {
+      current = test
+    }
+  })
+  if (current) lines.push(current)
+  return lines
+}
+
+const measureHeaderHeight = (descLineCount: number) =>
+  HEADER_PADDING_Y * 2 + HEADER_TITLE_LINE_HEIGHT + descLineCount * HEADER_DESC_LINE_HEIGHT
+
+const drawReportHeader = (
+  ctx: CanvasRenderingContext2D,
+  titleLine: string,
+  descLines: string[],
+  width: number,
+  height: number,
+  pageLabel?: string
+) => {
+  ctx.save()
+  ctx.fillStyle = '#eff6ff'
+  ctx.fillRect(0, 0, width, height)
+  ctx.textBaseline = 'top'
+
+  let y = HEADER_PADDING_Y
+  ctx.fillStyle = '#1e3a8a'
+  ctx.font = HEADER_TITLE_FONT
+  ctx.fillText(titleLine, HEADER_PADDING_X, y)
+
+  if (pageLabel) {
+    ctx.fillStyle = '#1f2937'
+    ctx.font = '28px sans-serif'
+    ctx.textAlign = 'right'
+    ctx.fillText(pageLabel, width - HEADER_PADDING_X, y + 16)
+    ctx.textAlign = 'left'
+  }
+
+  y += HEADER_TITLE_LINE_HEIGHT
+
+  ctx.fillStyle = '#1f2937'
+  ctx.font = HEADER_DESC_FONT
+  descLines.forEach((line) => {
+    ctx.fillText(line, HEADER_PADDING_X, y)
+    y += HEADER_DESC_LINE_HEIGHT
+  })
+
+  ctx.strokeStyle = '#93c5fd'
+  ctx.lineWidth = 4
+  ctx.beginPath()
+  ctx.moveTo(0, height - 2)
+  ctx.lineTo(width, height - 2)
+  ctx.stroke()
+  ctx.restore()
+}
+
+const drawContinuationHeader = (
+  ctx: CanvasRenderingContext2D,
+  titleLine: string,
+  pageLabel: string,
+  width: number,
+  height: number
+) => {
+  ctx.save()
+  ctx.fillStyle = '#eff6ff'
+  ctx.fillRect(0, 0, width, height)
+  ctx.textBaseline = 'middle'
+
+  ctx.fillStyle = '#1e3a8a'
+  ctx.font = 'bold 36px sans-serif'
+  ctx.fillText(titleLine, HEADER_PADDING_X, height / 2)
+
+  if (pageLabel) {
+    ctx.fillStyle = '#1f2937'
+    ctx.font = '28px sans-serif'
+    ctx.textAlign = 'right'
+    ctx.fillText(pageLabel, width - HEADER_PADDING_X, height / 2)
+    ctx.textAlign = 'left'
+  }
+
+  ctx.strokeStyle = '#93c5fd'
+  ctx.lineWidth = 4
+  ctx.beginPath()
+  ctx.moveTo(0, height - 2)
+  ctx.lineTo(width, height - 2)
+  ctx.stroke()
+  ctx.restore()
+}
+
+const TABLE_PADDING_X = HEADER_PADDING_X
+const TABLE_HEADER_HEIGHT = 60
+const TABLE_ROW_HEIGHT = 58
+const PERIOD_TITLE_HEIGHT = 66
+const PERIOD_TOTAL_HEIGHT = 58
+const SECTION_GAP = 26
+const BOTTOM_MARGIN = 44
+const TABLE_FONT = '26px sans-serif'
+const TABLE_HEADER_FONT = 'bold 26px sans-serif'
+const PERIOD_TITLE_FONT = 'bold 32px sans-serif'
+
+interface ColumnSpec {
+  label: string
+  align: 'left' | 'right'
+  x: number
+  width: number
+}
+
+const buildColumns = (
+  ratios: number[],
+  labels: string[],
+  aligns: Array<'left' | 'right'>,
+  contentWidth: number
+): ColumnSpec[] => {
+  let x = TABLE_PADDING_X
+  return ratios.map((ratio, idx) => {
+    const width = ratio * contentWidth
+    const col: ColumnSpec = { label: labels[idx], align: aligns[idx], x, width }
+    x += width
+    return col
+  })
+}
+
+const fitText = (ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string => {
+  if (ctx.measureText(text).width <= maxWidth) return text
+  let truncated = text
+  while (truncated.length > 1 && ctx.measureText(`${truncated}…`).width > maxWidth) {
+    truncated = truncated.slice(0, -1)
+  }
+  return `${truncated}…`
+}
+
+const drawTableHeaderRow = (ctx: CanvasRenderingContext2D, columns: ColumnSpec[], y: number) => {
+  ctx.save()
+  ctx.fillStyle = '#3b82f6'
+  ctx.fillRect(TABLE_PADDING_X, y, columns[columns.length - 1].x + columns[columns.length - 1].width - TABLE_PADDING_X, TABLE_HEADER_HEIGHT)
+  ctx.fillStyle = '#ffffff'
+  ctx.font = TABLE_HEADER_FONT
+  ctx.textBaseline = 'middle'
+  const cellY = y + TABLE_HEADER_HEIGHT / 2
+  columns.forEach((col) => {
+    const padding = 14
+    const text = fitText(ctx, col.label, col.width - padding * 2)
+    ctx.textAlign = col.align
+    const textX = col.align === 'left' ? col.x + padding : col.x + col.width - padding
+    ctx.fillText(text, textX, cellY)
+  })
+  ctx.textAlign = 'left'
+  ctx.restore()
+}
+
+const drawTableDataRow = (
+  ctx: CanvasRenderingContext2D,
+  columns: ColumnSpec[],
+  cells: string[],
+  y: number,
+  zebra: boolean
+) => {
+  ctx.save()
+  const rowWidth = columns[columns.length - 1].x + columns[columns.length - 1].width - TABLE_PADDING_X
+  ctx.fillStyle = zebra ? '#f3f4f6' : '#ffffff'
+  ctx.fillRect(TABLE_PADDING_X, y, rowWidth, TABLE_ROW_HEIGHT)
+  ctx.fillStyle = '#1f2937'
+  ctx.font = TABLE_FONT
+  ctx.textBaseline = 'middle'
+  const cellY = y + TABLE_ROW_HEIGHT / 2
+  columns.forEach((col, idx) => {
+    const padding = 14
+    const text = fitText(ctx, cells[idx] ?? '', col.width - padding * 2)
+    ctx.textAlign = col.align
+    const textX = col.align === 'left' ? col.x + padding : col.x + col.width - padding
+    ctx.fillText(text, textX, cellY)
+  })
+  ctx.textAlign = 'left'
+  ctx.strokeStyle = '#d1d5db'
+  ctx.lineWidth = 1
+  ctx.beginPath()
+  ctx.moveTo(TABLE_PADDING_X, y + TABLE_ROW_HEIGHT)
+  ctx.lineTo(TABLE_PADDING_X + rowWidth, y + TABLE_ROW_HEIGHT)
+  ctx.stroke()
+  ctx.restore()
+}
+
+const drawPeriodTitle = (ctx: CanvasRenderingContext2D, text: string, y: number, width: number) => {
+  ctx.save()
+  ctx.fillStyle = '#dbeafe'
+  ctx.fillRect(TABLE_PADDING_X, y, width - 2 * TABLE_PADDING_X, PERIOD_TITLE_HEIGHT)
+  ctx.fillStyle = '#1e3a8a'
+  ctx.font = PERIOD_TITLE_FONT
+  ctx.textBaseline = 'middle'
+  ctx.textAlign = 'left'
+  ctx.fillText(
+    fitText(ctx, text, width - 2 * TABLE_PADDING_X - 28),
+    TABLE_PADDING_X + 14,
+    y + PERIOD_TITLE_HEIGHT / 2
+  )
+  ctx.restore()
+}
+
+const drawPeriodTotal = (ctx: CanvasRenderingContext2D, text: string, y: number, width: number) => {
+  ctx.save()
+  ctx.fillStyle = '#e5e7eb'
+  ctx.fillRect(TABLE_PADDING_X, y, width - 2 * TABLE_PADDING_X, PERIOD_TOTAL_HEIGHT)
+  ctx.fillStyle = '#111827'
+  ctx.font = 'bold 28px sans-serif'
+  ctx.textBaseline = 'middle'
+  ctx.textAlign = 'right'
+  ctx.fillText(text, width - TABLE_PADDING_X - 14, y + PERIOD_TOTAL_HEIGHT / 2)
+  ctx.textAlign = 'left'
+  ctx.restore()
+}
+
+const drawFinalTotal = (ctx: CanvasRenderingContext2D, text: string, y: number, width: number) => {
+  ctx.save()
+  ctx.fillStyle = '#bfdbfe'
+  ctx.fillRect(TABLE_PADDING_X, y, width - 2 * TABLE_PADDING_X, PERIOD_TOTAL_HEIGHT + 6)
+  ctx.fillStyle = '#1e3a8a'
+  ctx.font = 'bold 32px sans-serif'
+  ctx.textBaseline = 'middle'
+  ctx.textAlign = 'right'
+  ctx.fillText(text, width - TABLE_PADDING_X - 14, y + (PERIOD_TOTAL_HEIGHT + 6) / 2)
+  ctx.textAlign = 'left'
+  ctx.restore()
+}
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
 interface Copy {
   id: string
   teacher_id: string
@@ -53,6 +324,7 @@ export default function ReportsSection() {
   const [editMode, setEditMode] = useState(false)
   const [loading, setLoading] = useState(false)
   const [selectedMonth, setSelectedMonth] = useState('') // Filtro de mes para reporte diario
+  const [exporting, setExporting] = useState(false)
 
   const refreshData = async () => {
     setLoading(true)
@@ -265,6 +537,196 @@ export default function ReportsSection() {
     : dailyFilteredCopies.filter(copy => !copy.paid)
   const grouped = groupBy(displayCopies, getKey)
 
+  const buildReportDescription = () => {
+    const reportTypeLabel = reportType === 'daily' ? 'Diario' : reportType === 'weekly' ? 'Semanal' : 'Mensual'
+    const teacherLabel = selectedTeacherId
+      ? teachers.find(t => t.id === selectedTeacherId)?.name || 'Profesor seleccionado'
+      : 'Todos los profesores'
+    const parts = [`Reporte ${reportTypeLabel}`, `Profesor: ${teacherLabel}`]
+    if (reportType === 'daily' && selectedMonth) {
+      const [year, monthNum] = selectedMonth.split('-')
+      const date = new Date(Number(year), Number(monthNum) - 1, 1)
+      const monthName = date.toLocaleDateString('es-PE', { month: 'long', year: 'numeric' })
+      parts.push(`Mes: ${monthName.charAt(0).toUpperCase() + monthName.slice(1)}`)
+    }
+    parts.push(`Generado: ${new Date().toLocaleDateString('es-PE')}`)
+    return parts.join(' · ')
+  }
+
+  const exportReportAsImages = async () => {
+    setExporting(true)
+    try {
+      const sortedEntries = Object.entries(grouped).sort((a, b) => a[0].localeCompare(b[0]))
+
+      if (sortedEntries.length === 0) {
+        alert('No hay registros para exportar')
+        return
+      }
+
+      const title = 'Reportes'
+      const descriptionText = buildReportDescription()
+      const contentWidth = EXPORT_PAGE_WIDTH - 2 * TABLE_PADDING_X
+
+      const measureCtx = document.createElement('canvas').getContext('2d')!
+      const descLines = wrapCanvasText(measureCtx, descriptionText, HEADER_DESC_FONT, contentWidth)
+
+      const firstHeaderHeight = measureHeaderHeight(descLines.length)
+      const CONT_HEADER_HEIGHT = 84
+
+      const dailyColumns = buildColumns(
+        [0.16, 0.26, 0.28, 0.1, 0.1, 0.1],
+        ['Fecha', 'Profesor', 'Tipo', 'Cant.', 'P.Unit.', 'Subtotal'],
+        ['left', 'left', 'left', 'right', 'right', 'right'],
+        contentWidth
+      )
+      const summaryColumns = buildColumns(
+        [0.3, 0.3, 0.15, 0.1, 0.15],
+        ['Profesor', 'Detalle', 'Cant.', '-', 'Subtotal'],
+        ['left', 'left', 'right', 'right', 'right'],
+        contentWidth
+      )
+
+      type Block =
+        | { kind: 'periodTitle'; text: string; height: number }
+        | { kind: 'row'; cells: string[]; columns: ColumnSpec[]; isHeader: boolean; zebra: boolean; height: number }
+        | { kind: 'periodTotal'; text: string; height: number }
+
+      const blocks: Block[] = []
+
+      sortedEntries.forEach(([period, items]) => {
+        blocks.push({ kind: 'periodTitle', text: formatPeriod(period, items) || period, height: PERIOD_TITLE_HEIGHT })
+
+        if (reportType === 'daily') {
+          blocks.push({ kind: 'row', cells: dailyColumns.map(c => c.label), columns: dailyColumns, isHeader: true, zebra: false, height: TABLE_HEADER_HEIGHT })
+          items.forEach((copy, idx) => {
+            blocks.push({
+              kind: 'row',
+              columns: dailyColumns,
+              isHeader: false,
+              zebra: idx % 2 === 1,
+              height: TABLE_ROW_HEIGHT,
+              cells: [
+                formatDate(copy.date),
+                copy.teachers.name,
+                copy.copy_types.name,
+                String(copy.quantity),
+                `S/ ${copy.copy_types.price.toFixed(2)}`,
+                `S/ ${(copy.quantity * copy.copy_types.price).toFixed(2)}`
+              ]
+            })
+          })
+        } else {
+          const itemsByTeacher = items.reduce((acc: { [key: string]: Copy[] }, item) => {
+            const key = item.teacher_id
+            if (!acc[key]) acc[key] = []
+            acc[key].push(item)
+            return acc
+          }, {})
+          blocks.push({ kind: 'row', cells: summaryColumns.map(c => c.label), columns: summaryColumns, isHeader: true, zebra: false, height: TABLE_HEADER_HEIGHT })
+          Object.values(itemsByTeacher).forEach((teacherCopies, idx) => {
+            const totalCopies = teacherCopies.reduce((sum, c) => sum + c.quantity, 0)
+            const totalCost = teacherCopies.reduce((sum, c) => sum + c.quantity * c.copy_types.price, 0)
+            blocks.push({
+              kind: 'row',
+              columns: summaryColumns,
+              isHeader: false,
+              zebra: idx % 2 === 1,
+              height: TABLE_ROW_HEIGHT,
+              cells: [
+                teacherCopies[0].teachers.name,
+                'Resumen',
+                String(totalCopies),
+                '-',
+                `S/ ${totalCost.toFixed(2)}`
+              ]
+            })
+          })
+        }
+
+        blocks.push({ kind: 'periodTotal', text: `Total: S/ ${(Math.round(calculateTotal(items) * 100) / 100).toFixed(2)}`, height: PERIOD_TOTAL_HEIGHT })
+      })
+
+      const finalTotalText = `Total General: S/ ${(Math.round(calculateTotal(displayCopies) * 100) / 100).toFixed(2)}`
+
+      const pages: Block[][] = []
+      let currentPage: Block[] = []
+      let currentY = firstHeaderHeight
+
+      blocks.forEach((block) => {
+        const headerHeight = pages.length === 0 ? firstHeaderHeight : CONT_HEADER_HEIGHT
+        const availableHeight = EXPORT_PAGE_HEIGHT - headerHeight - BOTTOM_MARGIN
+        if (currentY + block.height > availableHeight && currentPage.length > 0) {
+          pages.push(currentPage)
+          currentPage = []
+          currentY = CONT_HEADER_HEIGHT
+        }
+        currentPage.push(block)
+        currentY += block.height
+      })
+      if (currentPage.length > 0) pages.push(currentPage)
+
+      const lastPageY = currentY
+      const fitsFinalTotal = lastPageY + SECTION_GAP + PERIOD_TOTAL_HEIGHT + 6 + BOTTOM_MARGIN <= EXPORT_PAGE_HEIGHT
+      if (!fitsFinalTotal) {
+        pages.push([])
+      }
+
+      const totalPages = pages.length
+
+      for (let pageIndex = 0; pageIndex < totalPages; pageIndex++) {
+        const canvas = document.createElement('canvas')
+        canvas.width = EXPORT_PAGE_WIDTH * EXPORT_SCALE
+        canvas.height = EXPORT_PAGE_HEIGHT * EXPORT_SCALE
+        const ctx = canvas.getContext('2d')!
+        ctx.scale(EXPORT_SCALE, EXPORT_SCALE)
+        ctx.fillStyle = '#ffffff'
+        ctx.fillRect(0, 0, EXPORT_PAGE_WIDTH, EXPORT_PAGE_HEIGHT)
+
+        const isFirst = pageIndex === 0
+        const pageLabel = totalPages > 1 ? `Pagina ${pageIndex + 1} de ${totalPages}` : undefined
+        let y: number
+
+        if (isFirst) {
+          drawReportHeader(ctx, title, descLines, EXPORT_PAGE_WIDTH, firstHeaderHeight, pageLabel)
+          y = firstHeaderHeight
+        } else {
+          drawContinuationHeader(ctx, title, pageLabel || '', EXPORT_PAGE_WIDTH, CONT_HEADER_HEIGHT)
+          y = CONT_HEADER_HEIGHT
+        }
+
+        pages[pageIndex].forEach((block) => {
+          if (block.kind === 'periodTitle') {
+            drawPeriodTitle(ctx, block.text, y, EXPORT_PAGE_WIDTH)
+          } else if (block.kind === 'row') {
+            if (block.isHeader) {
+              drawTableHeaderRow(ctx, block.columns, y)
+            } else {
+              drawTableDataRow(ctx, block.columns, block.cells, y, block.zebra)
+            }
+          } else if (block.kind === 'periodTotal') {
+            drawPeriodTotal(ctx, block.text, y, EXPORT_PAGE_WIDTH)
+          }
+          y += block.height
+        })
+
+        if (pageIndex === totalPages - 1) {
+          drawFinalTotal(ctx, finalTotalText, y + SECTION_GAP, EXPORT_PAGE_WIDTH)
+        }
+
+        const filename = `reporte-${reportType}-${pageIndex + 1}de${totalPages}.png`
+        await downloadCanvas(canvas, filename)
+        if (pageIndex < totalPages - 1) {
+          await wait(120)
+        }
+      }
+    } catch (err) {
+      console.error('Error exporting report', err)
+      alert('Error al exportar el reporte')
+    } finally {
+      setExporting(false)
+    }
+  }
+
   return (
     <div>
       <h1 className="text-2xl font-bold mb-4">Reportes</h1>
@@ -342,6 +804,13 @@ export default function ReportsSection() {
             disabled={loading}
           >
             {editMode ? 'Salir de Edición' : 'Modo Edición'}
+          </button>
+          <button
+            onClick={() => exportReportAsImages()}
+            className="px-4 py-2 rounded font-semibold transition bg-purple-600 hover:bg-purple-700 text-white"
+            disabled={loading || exporting}
+          >
+            {exporting ? 'Exportando...' : 'Exportar como imagen'}
           </button>
         </div>
       </div>

@@ -25,6 +25,7 @@ jobs:
         env:
           LOGIN_PASSWORD: ${{ secrets.LOGIN_PASSWORD }}
         run: |
+          LOGIN_PASSWORD="$(printf '%s' "$LOGIN_PASSWORD" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
           if [ -n "$LOGIN_PASSWORD" ]; then
             HASH=$(printf '%s' "$LOGIN_PASSWORD" | sha256sum | cut -d' ' -f1)
           else
