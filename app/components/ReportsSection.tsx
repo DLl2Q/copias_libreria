@@ -574,9 +574,9 @@ export default function ReportsSection() {
       const CONT_HEADER_HEIGHT = 84
 
       const dailyColumns = buildColumns(
-        [0.16, 0.26, 0.28, 0.1, 0.1, 0.1],
-        ['Fecha', 'Profesor', 'Tipo', 'Cant.', 'P.Unit.', 'Subtotal'],
-        ['left', 'left', 'left', 'right', 'right', 'right'],
+        [0.18, 0.14, 0.32, 0.18, 0.18],
+        ['Fecha', 'Cantidad', 'Tipo', 'P. Unitario', 'Subtotal'],
+        ['left', 'right', 'left', 'right', 'right'],
         contentWidth
       )
       const summaryColumns = buildColumns(
@@ -607,9 +607,8 @@ export default function ReportsSection() {
               height: TABLE_ROW_HEIGHT,
               cells: [
                 formatDate(copy.date),
-                copy.teachers.name,
-                copy.copy_types.name,
                 String(copy.quantity),
+                copy.copy_types.name,
                 `S/ ${copy.copy_types.price.toFixed(2)}`,
                 `S/ ${(copy.quantity * copy.copy_types.price).toFixed(2)}`
               ]
@@ -810,7 +809,7 @@ export default function ReportsSection() {
             className="px-4 py-2 rounded font-semibold transition bg-purple-600 hover:bg-purple-700 text-white"
             disabled={loading || exporting}
           >
-            {exporting ? 'Exportando...' : 'Exportar como imagen'}
+            {exporting ? 'Exportando...' : 'Exportar'}
           </button>
         </div>
       </div>
