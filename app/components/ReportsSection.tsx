@@ -519,10 +519,6 @@ export default function ReportsSection() {
     return items.reduce((sum, item) => sum + item.quantity * item.copy_types.price, 0)
   }
 
-  const formatDate = (date: string) => {
-    return parseDateValue(date).toLocaleDateString('es-PE')
-  }
-
   const baseCopies = copies
   const filteredCopies = selectedTeacherId 
     ? baseCopies.filter(copy => copy.teacher_id === selectedTeacherId)
@@ -553,6 +549,14 @@ export default function ReportsSection() {
     return parts.join(' · ')
   }
 
+  const slugify = (text: string) =>
+    text
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/(^-|-$)/g, '')
+
   const exportReportAsImages = async () => {
     setExporting(true)
     try {
@@ -566,6 +570,10 @@ export default function ReportsSection() {
       const title = 'Reportes'
       const descriptionText = buildReportDescription()
       const contentWidth = EXPORT_PAGE_WIDTH - 2 * TABLE_PADDING_X
+      const teacherSlug = selectedTeacherId
+        ? slugify(teachers.find(t => t.id === selectedTeacherId)?.name || 'profesor')
+        : 'todos'
+      const exportId = `${teacherSlug}-${Date.now()}`
 
       const measureCtx = document.createElement('canvas').getContext('2d')!
       const descLines = wrapCanvasText(measureCtx, descriptionText, HEADER_DESC_FONT, contentWidth)
@@ -574,9 +582,9 @@ export default function ReportsSection() {
       const CONT_HEADER_HEIGHT = 84
 
       const dailyColumns = buildColumns(
-        [0.18, 0.14, 0.32, 0.18, 0.18],
-        ['Fecha', 'Cantidad', 'Tipo', 'P. Unitario', 'Subtotal'],
-        ['left', 'right', 'left', 'right', 'right'],
+        [0.18, 0.42, 0.2, 0.2],
+        ['Cantidad', 'Tipo', 'P. Unitario', 'Subtotal'],
+        ['right', 'left', 'right', 'right'],
         contentWidth
       )
       const summaryColumns = buildColumns(
@@ -606,7 +614,6 @@ export default function ReportsSection() {
               zebra: idx % 2 === 1,
               height: TABLE_ROW_HEIGHT,
               cells: [
-                formatDate(copy.date),
                 String(copy.quantity),
                 copy.copy_types.name,
                 `S/ ${copy.copy_types.price.toFixed(2)}`,
@@ -712,7 +719,7 @@ export default function ReportsSection() {
           drawFinalTotal(ctx, finalTotalText, y + SECTION_GAP, EXPORT_PAGE_WIDTH)
         }
 
-        const filename = `reporte-${reportType}-${pageIndex + 1}de${totalPages}.png`
+        const filename = `reporte-${reportType}-${exportId}-${pageIndex + 1}de${totalPages}.png`
         await downloadCanvas(canvas, filename)
         if (pageIndex < totalPages - 1) {
           await wait(120)
@@ -835,7 +842,6 @@ export default function ReportsSection() {
                   <table className="w-full border-collapse border border-gray-300 mb-2">
                     <thead className="bg-blue-500 text-white">
                       <tr>
-                        {reportType === 'daily' && <th className="border p-2 text-left">Fecha</th>}
                         <th className="border p-2 text-left">Profesor</th>
                         <th className="border p-2 text-left">Tipo de Copia</th>
                         <th className="border p-2 text-right">Cantidad</th>
@@ -848,7 +854,6 @@ export default function ReportsSection() {
                       {reportType === 'daily' ? (
                         items.map((copy) => (
                           <tr key={copy.id} className="hover:bg-gray-100">
-                            <td className="border p-2">{formatDate(copy.date)}</td>
                             <td className="border p-2">{copy.teachers.name}</td>
                             <td className="border p-2">{copy.copy_types.name}</td>
                             <td className="border p-2 text-right">{copy.quantity}</td>

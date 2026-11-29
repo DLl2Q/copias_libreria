@@ -376,7 +376,6 @@ export default function PersonalAccountsSection() {
                   <table className="w-full border-collapse border border-gray-300">
                     <thead className="bg-blue-500 text-white">
                       <tr>
-                        <th className="border p-2 text-left">Fecha</th>
                         <th className="border p-2 text-left">Producto</th>
                         <th className="border p-2 text-right">Precio Unit.</th>
                         <th className="border p-2 text-right">Cantidad</th>
@@ -389,14 +388,6 @@ export default function PersonalAccountsSection() {
                         <tr key={supply.id} className="hover:bg-gray-100">
                           {editingSupply === supply.id ? (
                             <>
-                              <td className="border p-2">
-                                <input
-                                  type="date"
-                                  value={editSupplyDate}
-                                  onChange={(e) => setEditSupplyDate(e.target.value)}
-                                  className="w-full border p-1 rounded"
-                                />
-                              </td>
                               <td className="border p-2">
                                 <input
                                   type="text"
@@ -446,7 +437,6 @@ export default function PersonalAccountsSection() {
                             </>
                           ) : (
                             <>
-                              <td className="border p-2">{new Date(supply.supply_date + 'T00:00:00').toLocaleDateString('es-PE')}</td>
                               <td className="border p-2">{supply.product_name}</td>
                               <td className="border p-2 text-right">S/ {supply.price.toFixed(2)}</td>
                               <td className="border p-2 text-right">{supply.quantity}</td>
